@@ -1,0 +1,87 @@
+#!/bin/bash
+
+export PATH=$HOME/go/bin:$PATH
+
+echo "Enter Target domain (e.g. example.com) : "
+read Target
+
+# Setup output directory
+mkdir -p "$Target"
+cd "$Target"
+
+echo "[*] Starting recon on $Target"
+echo "================================"
+
+# Step 1 - Subdomain Enumeration
+if command -v subfinder >/dev/null 2>&1; then
+    echo "[*] Running subfinder..."
+    subfinder -d "$Target" -silent > subs.txt
+    echo "[+] Subdomains found: $(wc -l < subs.txt)"
+else
+    echo "[-] subfinder not installed, skipping..."
+    touch subs.txt
+fi
+
+# Step 2 - Probe for live hosts
+if command -v httpx >/dev/null 2>&1; then
+    echo "[*] Probing live hosts with httpx..."
+    cat subs.txt | httpx -silent -o live.txt 2>/dev/null || touch live.txt
+    echo "[+] Live hosts: $(wc -l < live.txt)"
+else
+    echo "[-] httpx not installed, skipping..."
+    touch live.txt
+fi
+
+# Step 3 - Fetch URLs from Wayback Machine
+if command -v waybackurls >/dev/null 2>&1; then
+    echo "[*] Fetching wayback URLs..."
+    cat live.txt | waybackurls | sort -u >urls.txt
+    echo "[+] Total URLs fetched: $(wc -l < urls.txt)"
+else
+    echo "[-] waybackurls not installed, skipping..."
+    touch urls.txt
+fi
+
+# Step 4 - gf pattern matching
+if command -v gf >/dev/null 2>&1; then
+    echo "[*] Running gf patterns..."
+    mkdir -p gf_results
+
+    gf xss urls.txt       > gf_results/xss.txt
+    gf sqli urls.txt      > gf_results/sqli.txt
+    gf idor urls.txt      > gf_results/idor.txt
+    gf lfi urls.txt       > gf_results/lfi.txt
+    gf ssrf urls.txt      > gf_results/ssrf.txt
+    gf redirect urls.txt  > gf_results/redirect.txt
+
+    echo "[+] gf results:"
+    for f in gf_results/*.txt; do
+        count=$(wc -l < "$f")
+        pattern=$(basename "$f" .txt)
+        echo "    [$pattern] : $count URLs"
+    done
+else
+    echo "[-] gf not installed, skipping..."
+fi
+
+# Step 5 - Final Summary
+echo ""
+echo "================================"
+echo "        RECON SUMMARY"
+echo "================================"
+echo "Target        : $Target"
+echo "Subdomains    : $(wc -l < subs.txt)"
+echo "Live Hosts    : $(wc -l < live.txt)"
+echo "Total URLs    : $(wc -l < urls.txt)"
+
+if [ -d "gf_results" ]; then
+    echo "--- Potential Vuln URLs ---"
+    for f in gf_results/*.txt; do
+        count=$(wc -l < "$f")
+        pattern=$(basename "$f" .txt)
+        printf "  %-12s : %s\n" "$pattern" "$count"
+    done
+fi
+
+echo "================================"
+echo "[+] Output saved in ./$Target/"
